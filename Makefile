@@ -31,7 +31,7 @@ ABI_VERSION = 1
 
 DIST = phc-winner-argon2
 
-SRC = src/argon2.c src/core.c src/blake2/blake2b.c src/thread.c src/encoding.c
+SRC = src/argon2.c src/core.c src/blake2/blake2b.c src/thread.c src/encoding.c src/argon2_rehash.c
 SRC_RUN = src/run.c
 SRC_BENCH = src/bench.c
 SRC_GENKAT = src/genkat.c
@@ -127,7 +127,7 @@ endif
 AR=ar
 
 LIBRARIES = $(LIB_SH) $(LIB_ST)
-HEADERS = include/argon2.h
+HEADERS = include/argon2.h include/argon2_rehash.h
 
 INSTALL = install
 
@@ -191,6 +191,7 @@ clean:
 		rm -f '$(RUN)' '$(BENCH)' '$(GENKAT)'
 		rm -f '$(LIB_SH)' '$(LIB_ST)' kat-argon2* '$(PC_NAME)'
 		rm -f testcase
+		rm -f testrehashcase
 		rm -rf *.dSYM
 		cd src/ && rm -f *.o
 		cd src/blake2/ && rm -f *.o
@@ -220,6 +221,11 @@ test:           $(SRC) src/test.c
 		$(CC) $(CFLAGS)  -Wextra -Wno-type-limits $^ -o testcase
 		@sh kats/test.sh
 		./testcase
+
+.PHONY: testrehash
+testrehash:     $(SRC) src/test_rehash.c
+		$(CC) $(CFLAGS)  -Wextra -Wno-type-limits $^ -o testrehashcase
+		./testrehashcase
 
 .PHONY: testci
 testci:         $(SRC) src/test.c

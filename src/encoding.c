@@ -338,6 +338,18 @@ int decode_string(argon2_context *ctx, const char *str, argon2_type type) {
     DECIMAL_U32(ctx->lanes);
     ctx->threads = ctx->lanes;
 
+    /*
+     * Optional parameter-set version (",kv="), bound to the hash by the
+     * rehash API (argon2_rehash.h). It has no meaning for the core
+     * algorithm and is ignored here; accepting it keeps argon2_verify()
+     * compatible with versioned hashes.
+     */
+    {
+        uint32_t ignored_kv = 0;
+        CC_opt(",kv=", DECIMAL_U32(ignored_kv));
+        (void)ignored_kv;
+    }
+
     CC("$");
     BIN(ctx->salt, maxsaltlen, ctx->saltlen);
     CC("$");

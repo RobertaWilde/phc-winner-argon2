@@ -207,6 +207,53 @@ See [`include/argon2.h`](include/argon2.h) for API details.
 *Note: in this example the salt is set to the all-`0x00` string for the
 sake of simplicity, but in your application you should use a random salt.*
 
+### Parameter versioning and progressive rehash
+
+When you raise your Argon2 costs, existing password hashes keep their old,
+weaker parameters. The helper API in
+[`include/argon2_rehash.h`](include/argon2_rehash.h) binds a parameter-set
+version to every new hash and tells you which stored hashes need to be
+re-computed:
+
+```c
+#include "argon2_rehash.h"
+
+/* The parameter set you currently consider acceptable. */
+static const argon2_parameters current = {3, 1 << 16, 3, 4, Argon2_id};
+
+/* Enrollment / password change: version 3 is bound into the encoding as
+ * "$argon2id$v=19$m=65536,t=3,p=4,kv=3$...". */
+argon2_hash_versioned(&current, pwd, pwdlen, salt, saltlen,
+                      HASHLEN, encoded, encodedlen);
+
+/* Login: verifies hashes of any parameter set, then flags weak ones. */
+int needs_rehash;
+if (argon2_verify_ex(encoded, pwd, pwdlen, &current, &needs_rehash)
+        == ARGON2_OK && needs_rehash) {
+    /* Re-hash with `current` and replace the stored hash. */
+}
+
+/* Audit: how much of the database still needs an upgrade? */
+argon2_rehash_stats stats;
+argon2_rehash_scan(all_encoded_hashes, count, &current, &stats);
+/* stats.needs_upgrade / stats.total is the fraction to re-hash. */
+```
+
+Compatibility notes:
+
+* Hashes written by `argon2_hash_versioned()` still verify with the plain
+  existing `argon2_verify()`; the `kv` field lives in the parameter
+  section of the standard crypt-like encoding.
+* Legacy hashes without a `kv` field verify unchanged and are reported as
+  needing an upgrade whenever the current parameter set declares a higher
+  version or stronger costs.
+* `argon2_verify_ex()` reads the Argon2 type from the encoded hash, so
+  hashes created with an older type keep verifying after the current
+  parameter set switches to a different one.
+
+Run `make testrehash` for an executable example covering three parameter
+sets, exact upgrade-proportion statistics, and a full progressive-upgrade
+pass.
 
 ### Benchmarks
 

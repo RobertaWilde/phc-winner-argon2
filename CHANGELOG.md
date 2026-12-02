@@ -1,3 +1,10 @@
+# Unreleased
+* Parameter-set version (`kv`) bound into encoded hashes
+* Progressive rehash API (`include/argon2_rehash.h`): weak-parameter
+  detection, login-time upgrade hints, and database-wide upgrade
+  statistics; existing `argon2_verify()` accepts both versioned and
+  legacy hashes
+
 # 20171227
 * Added ABI version number
 * AVX2/AVX-512F optimizations of BLAMKA
