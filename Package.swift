@@ -32,12 +32,14 @@ let package = Package(
                 "src/opt.c",
                 "src/run.c",
                 "src/test.c",
+                "src/test_budget.c",
             ],
             sources: [
                 "src/blake2/blake2b.c",
                 "src/argon2.c",
                 "src/core.c",
                 "src/encoding.c",
+                "src/memory_budget.c",
                 "src/ref.c",
                 "src/thread.c"
             ]

@@ -1,3 +1,7 @@
+# Unreleased
+* Process-wide Argon2 memory budget with FIFO admission control
+* Opt-in task ids, queue positions, live usage snapshots, and rejection policy
+
 # 20171227
 * Added ABI version number
 * AVX2/AVX-512F optimizations of BLAMKA

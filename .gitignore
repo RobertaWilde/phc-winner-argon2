@@ -10,6 +10,7 @@ genkat
 .idea
 *.pyc
 testcase
+budgettest
 *.gcda
 *.gcno
 *.gcov

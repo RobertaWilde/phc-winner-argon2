@@ -154,8 +154,44 @@ typedef enum Argon2_ErrorCodes {
 
     ARGON2_DECODING_LENGTH_FAIL = -34,
 
-    ARGON2_VERIFY_MISMATCH = -35
+    ARGON2_VERIFY_MISMATCH = -35,
+
+    ARGON2_MEMORY_BUDGET_EXCEEDED = -36,
+    ARGON2_MEMORY_TASK_DUPLICATE = -37,
+    ARGON2_MEMORY_TASK_NOT_FOUND = -38,
+    ARGON2_MEMORY_TASK_NOT_ACTIVE = -39,
+    ARGON2_MEMORY_BUDGET_BUSY = -40
 } argon2_error_codes;
+
+/* Sentinel used to disable admission control. It is the default. */
+#define ARGON2_MEMORY_BUDGET_UNLIMITED UINT64_C(0xFFFFFFFFFFFFFFFF)
+
+/*
+ * Admission policy for a hashing task whose estimated memory cost does not
+ * currently fit in the configured budget.
+ */
+typedef enum Argon2_memory_policy {
+    ARGON2_MEMORY_POLICY_WAIT = 0,
+    ARGON2_MEMORY_POLICY_REJECT = 1
+} argon2_memory_policy;
+
+typedef enum Argon2_memory_task_state {
+    ARGON2_MEMORY_TASK_NONE = 0,
+    ARGON2_MEMORY_TASK_QUEUED = 1,
+    ARGON2_MEMORY_TASK_ACTIVE = 2
+} argon2_memory_task_state;
+
+/*
+ * One row of the live task table. memory_cost and occupied are in bytes.
+ * queue_position is one-based for queued tasks and zero otherwise.
+ */
+typedef struct Argon2_memory_task_info {
+    uint64_t task_id;
+    uint64_t memory_cost;
+    uint64_t occupied;
+    uint32_t queue_position;
+    uint32_t state;
+} argon2_memory_task_info;
 
 /* Memory allocator types --- for external allocation */
 typedef int (*allocate_fptr)(uint8_t **memory, size_t bytes_to_allocate);
@@ -246,6 +282,73 @@ ARGON2_PUBLIC const char *argon2_type2string(argon2_type type, int uppercase);
  */
 ARGON2_PUBLIC int argon2_ctx(argon2_context *context, argon2_type type);
 
+/*
+ * Global memory admission control.
+ *
+ * The default limit is ARGON2_MEMORY_BUDGET_UNLIMITED, so existing callers
+ * retain their original behaviour. Argon2 hashing functions reserve their
+ * estimated memory cost before allocating the block array and release it
+ * after finalization.
+ *
+ * The estimate is the same aligned block count used by the core allocation:
+ * (aligned m_cost) * ARGON2_BLOCK_SIZE bytes. It excludes small fixed-size
+ * buffers such as the output and thread bookkeeping.
+ *
+ * init() resets the admission table and policy and returns
+ * ARGON2_MEMORY_BUDGET_BUSY if tasks are still live. set_limit() may be
+ * called while tasks are live; existing reservations are kept and queued
+ * tasks are admitted as soon as the new limit permits.
+ */
+ARGON2_PUBLIC int argon2_memory_budget_init(uint64_t limit_bytes);
+ARGON2_PUBLIC int argon2_memory_budget_set_limit(uint64_t limit_bytes);
+ARGON2_PUBLIC uint64_t argon2_memory_budget_limit(void);
+ARGON2_PUBLIC uint64_t argon2_memory_budget_used(void);
+ARGON2_PUBLIC void argon2_memory_budget_set_policy(argon2_memory_policy policy);
+ARGON2_PUBLIC argon2_memory_policy argon2_memory_budget_get_policy(void);
+
+/*
+ * Returns the aligned block-array size in bytes for the supplied Argon2
+ * memory cost and lane count. A zero memory cost or lane count produces zero.
+ */
+ARGON2_PUBLIC uint64_t argon2_memory_cost_estimate(uint32_t m_cost,
+                                                   uint32_t lanes);
+
+/*
+ * Returns how many tasks of memory_cost bytes can run concurrently under the
+ * current budget. Zero-cost tasks are unlimited in the uint32_t sense.
+ */
+ARGON2_PUBLIC uint32_t
+argon2_memory_budget_parallelism(uint64_t memory_cost);
+
+/*
+ * Submit a task to the admission table without hashing. WAIT blocks until
+ * capacity is available; REJECT returns ARGON2_MEMORY_BUDGET_EXCEEDED
+ * immediately. A task larger than the whole budget is always rejected.
+ * A duplicate task_id that is already queued or active is rejected with
+ * ARGON2_MEMORY_TASK_DUPLICATE.
+ */
+ARGON2_PUBLIC int argon2_memory_budget_submit(uint64_t task_id,
+                                              uint64_t memory_cost,
+                                              argon2_memory_policy policy);
+
+/* Release an active task's reservation. */
+ARGON2_PUBLIC int argon2_memory_budget_release(uint64_t task_id);
+
+/*
+ * Copy a snapshot of the active/queued task table. Entries are in submission
+ * order. Returns the number of live tasks; at most capacity entries are copied.
+ */
+ARGON2_PUBLIC size_t
+argon2_memory_budget_snapshot(argon2_memory_task_info *tasks, size_t capacity);
+
+/*
+ * Same as argon2_ctx(), but uses caller-supplied task identity and admission
+ * policy. Concurrent submissions with the same task_id are deduplicated.
+ */
+ARGON2_PUBLIC int argon2_ctx_budgeted(argon2_context *context,
+                                      argon2_type type, uint64_t task_id,
+                                      argon2_memory_policy policy);
+
 /**
  * Hashes a password with Argon2i, producing an encoded hash
  * @param t_cost Number of iterations
@@ -326,6 +429,16 @@ ARGON2_PUBLIC int argon2_hash(const uint32_t t_cost, const uint32_t m_cost,
                               const size_t hashlen, char *encoded,
                               const size_t encodedlen, argon2_type type,
                               const uint32_t version);
+
+/*
+ * Same as argon2_hash(), with explicit task identity and admission policy.
+ */
+ARGON2_PUBLIC int argon2_hash_budgeted(
+    const uint32_t t_cost, const uint32_t m_cost,
+    const uint32_t parallelism, const void *pwd, const size_t pwdlen,
+    const void *salt, const size_t saltlen, void *hash, const size_t hashlen,
+    char *encoded, const size_t encodedlen, argon2_type type,
+    const uint32_t version, uint64_t task_id, argon2_memory_policy policy);
 
 /**
  * Verifies a password against an encoded string

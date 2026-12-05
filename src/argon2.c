@@ -22,6 +22,7 @@
 #include "argon2.h"
 #include "encoding.h"
 #include "core.h"
+#include "memory_budget.h"
 
 const char *argon2_type2string(argon2_type type, int uppercase) {
     switch (type) {
@@ -36,11 +37,15 @@ const char *argon2_type2string(argon2_type type, int uppercase) {
     return NULL;
 }
 
-int argon2_ctx(argon2_context *context, argon2_type type) {
+static int argon2_ctx_internal(argon2_context *context, argon2_type type,
+                               uint64_t task_id, int has_task_id,
+                               argon2_memory_policy policy) {
     /* 1. Validate all inputs */
     int result = validate_inputs(context);
     uint32_t memory_blocks, segment_length;
     argon2_instance_t instance;
+    uint64_t memory_cost;
+    uint64_t reservation_id = 0;
 
     if (ARGON2_OK != result) {
         return result;
@@ -76,12 +81,26 @@ int argon2_ctx(argon2_context *context, argon2_type type) {
         instance.threads = instance.lanes;
     }
 
+    memory_cost = argon2_memory_cost_estimate(context->m_cost, context->lanes);
+    if (has_task_id) {
+        result = argon2_memory_budget_submit(task_id, memory_cost, policy);
+    } else {
+        result =
+            argon2_memory_budget_submit_auto(memory_cost, policy,
+                                             &reservation_id);
+        task_id = reservation_id;
+    }
+    if (ARGON2_OK != result) {
+        return result;
+    }
+
     /* 3. Initialization: Hashing inputs, allocating memory, filling first
      * blocks
      */
     result = initialize(&instance, context);
 
     if (ARGON2_OK != result) {
+        (void)argon2_memory_budget_release(task_id);
         return result;
     }
 
@@ -89,20 +108,37 @@ int argon2_ctx(argon2_context *context, argon2_type type) {
     result = fill_memory_blocks(&instance);
 
     if (ARGON2_OK != result) {
+        free_memory(context, (uint8_t *)instance.memory,
+                    instance.memory_blocks, sizeof(block));
+        (void)argon2_memory_budget_release(task_id);
         return result;
     }
     /* 5. Finalization */
     finalize(context, &instance);
+    (void)argon2_memory_budget_release(task_id);
 
     return ARGON2_OK;
 }
 
-int argon2_hash(const uint32_t t_cost, const uint32_t m_cost,
-                const uint32_t parallelism, const void *pwd,
-                const size_t pwdlen, const void *salt, const size_t saltlen,
-                void *hash, const size_t hashlen, char *encoded,
-                const size_t encodedlen, argon2_type type,
-                const uint32_t version){
+int argon2_ctx(argon2_context *context, argon2_type type) {
+    return argon2_ctx_internal(context, type, 0, 0,
+                               argon2_memory_budget_get_policy());
+}
+
+int argon2_ctx_budgeted(argon2_context *context, argon2_type type,
+                        uint64_t task_id, argon2_memory_policy policy) {
+    return argon2_ctx_internal(context, type, task_id, 1, policy);
+}
+
+static int argon2_hash_internal(const uint32_t t_cost, const uint32_t m_cost,
+                                const uint32_t parallelism, const void *pwd,
+                                const size_t pwdlen, const void *salt,
+                                const size_t saltlen, void *hash,
+                                const size_t hashlen, char *encoded,
+                                const size_t encodedlen, argon2_type type,
+                                const uint32_t version, uint64_t task_id,
+                                int has_task_id,
+                                argon2_memory_policy policy) {
 
     argon2_context context;
     int result;
@@ -148,7 +184,7 @@ int argon2_hash(const uint32_t t_cost, const uint32_t m_cost,
     context.flags = ARGON2_DEFAULT_FLAGS;
     context.version = version;
 
-    result = argon2_ctx(&context, type);
+    result = argon2_ctx_internal(&context, type, task_id, has_task_id, policy);
 
     if (result != ARGON2_OK) {
         clear_internal_memory(out, hashlen);
@@ -174,6 +210,29 @@ int argon2_hash(const uint32_t t_cost, const uint32_t m_cost,
     free(out);
 
     return ARGON2_OK;
+}
+
+int argon2_hash(const uint32_t t_cost, const uint32_t m_cost,
+                const uint32_t parallelism, const void *pwd,
+                const size_t pwdlen, const void *salt, const size_t saltlen,
+                void *hash, const size_t hashlen, char *encoded,
+                const size_t encodedlen, argon2_type type,
+                const uint32_t version) {
+    return argon2_hash_internal(t_cost, m_cost, parallelism, pwd, pwdlen, salt,
+                                saltlen, hash, hashlen, encoded, encodedlen,
+                                type, version, 0, 0,
+                                argon2_memory_budget_get_policy());
+}
+
+int argon2_hash_budgeted(
+    const uint32_t t_cost, const uint32_t m_cost,
+    const uint32_t parallelism, const void *pwd, const size_t pwdlen,
+    const void *salt, const size_t saltlen, void *hash, const size_t hashlen,
+    char *encoded, const size_t encodedlen, argon2_type type,
+    const uint32_t version, uint64_t task_id, argon2_memory_policy policy) {
+    return argon2_hash_internal(t_cost, m_cost, parallelism, pwd, pwdlen, salt,
+                                saltlen, hash, hashlen, encoded, encodedlen,
+                                type, version, task_id, 1, policy);
 }
 
 int argon2i_hash_encoded(const uint32_t t_cost, const uint32_t m_cost,
@@ -439,6 +498,16 @@ const char *argon2_error_message(int error_code) {
         return "Some of encoded parameters are too long or too short";
     case ARGON2_VERIFY_MISMATCH:
         return "The password does not match the supplied hash";
+    case ARGON2_MEMORY_BUDGET_EXCEEDED:
+        return "Memory budget exceeded";
+    case ARGON2_MEMORY_TASK_DUPLICATE:
+        return "A task with this id is already queued or active";
+    case ARGON2_MEMORY_TASK_NOT_FOUND:
+        return "Memory task was not found";
+    case ARGON2_MEMORY_TASK_NOT_ACTIVE:
+        return "Memory task is not active";
+    case ARGON2_MEMORY_BUDGET_BUSY:
+        return "Memory budget cannot be reset while tasks are live";
     default:
         return "Unknown error code";
     }

@@ -31,7 +31,8 @@ ABI_VERSION = 1
 
 DIST = phc-winner-argon2
 
-SRC = src/argon2.c src/core.c src/blake2/blake2b.c src/thread.c src/encoding.c
+SRC = src/argon2.c src/core.c src/blake2/blake2b.c src/thread.c src/encoding.c \
+		src/memory_budget.c
 SRC_RUN = src/run.c
 SRC_BENCH = src/bench.c
 SRC_GENKAT = src/genkat.c
@@ -190,7 +191,7 @@ $(LIB_ST): 	$(OBJ)
 clean:
 		rm -f '$(RUN)' '$(BENCH)' '$(GENKAT)'
 		rm -f '$(LIB_SH)' '$(LIB_ST)' kat-argon2* '$(PC_NAME)'
-		rm -f testcase
+		rm -f testcase budgettest
 		rm -rf *.dSYM
 		cd src/ && rm -f *.o
 		cd src/blake2/ && rm -f *.o
@@ -215,17 +216,24 @@ dist:
 		cd ..; \
 		tar -c --exclude='.??*' -z -f $(DIST)-`date "+%Y%m%d"`.tgz $(DIST)/*
 
+.PHONY: budgettest
+budgettest:     $(SRC) src/test_budget.c
+		$(CC) $(CFLAGS) -Wextra -Wno-type-limits $^ -o budgettest
+
 .PHONY: test
-test:           $(SRC) src/test.c
-		$(CC) $(CFLAGS)  -Wextra -Wno-type-limits $^ -o testcase
+test:           budgettest
+		$(CC) $(CFLAGS)  -Wextra -Wno-type-limits $(SRC) src/test.c -o testcase
 		@sh kats/test.sh
 		./testcase
+		./budgettest
 
 .PHONY: testci
-testci:         $(SRC) src/test.c
-		$(CC) $(CI_CFLAGS) $^ -o testcase
+testci:         $(SRC) src/test.c src/test_budget.c
+		$(CC) $(CI_CFLAGS) $(SRC) src/test.c -o testcase
+		$(CC) $(CI_CFLAGS) $(SRC) src/test_budget.c -o budgettest
 		@sh kats/test.sh
 		./testcase
+		./budgettest
 
 
 .PHONY: format

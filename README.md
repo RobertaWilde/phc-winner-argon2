@@ -207,6 +207,49 @@ See [`include/argon2.h`](include/argon2.h) for API details.
 *Note: in this example the salt is set to the all-`0x00` string for the
 sake of simplicity, but in your application you should use a random salt.*
 
+### Memory budget and admission control
+
+Concurrent hashes can otherwise allocate `m_cost` independently and drive the
+process above its memory limit. The library therefore provides a process-wide
+admission table. Its default limit is
+`ARGON2_MEMORY_BUDGET_UNLIMITED`, so existing code keeps its current behaviour
+until a limit is configured:
+
+```c
+#include "argon2.h"
+
+/* Allow at most 256 MiB of Argon2 block arrays at a time. */
+argon2_memory_budget_init(256U * 1024U * 1024U);
+
+/* Wait by default when the next task does not fit; use
+ * ARGON2_MEMORY_POLICY_REJECT for fail-fast admission. */
+argon2_memory_budget_set_policy(ARGON2_MEMORY_POLICY_WAIT);
+```
+
+All existing `argon2_*` hashing and verification calls now reserve their
+estimated memory before the block array is allocated and release it after
+finalization. A call whose task is larger than the entire budget fails with
+`ARGON2_MEMORY_BUDGET_EXCEEDED`; it is never queued indefinitely.
+
+For application-level task identity, use `argon2_hash_budgeted()` or
+`argon2_ctx_budgeted()`. These variants take a `task_id` and an admission
+policy. If several threads submit the same `task_id` while it is queued or
+active, exactly one submission owns the reservation and the others receive
+`ARGON2_MEMORY_TASK_DUPLICATE`.
+
+The live table exposes each task's estimated cost, charged bytes, state, and
+one-based queue position:
+
+```c
+argon2_memory_task_info tasks[32];
+size_t count = argon2_memory_budget_snapshot(tasks, 32);
+```
+
+`argon2_memory_cost_estimate()` uses the same aligned block count as the core
+allocator. It excludes small fixed-size buffers such as the output buffer and
+thread bookkeeping. `argon2_memory_budget_parallelism()` reports how many
+tasks of a given cost fit in the configured budget.
+
 
 ### Benchmarks
 

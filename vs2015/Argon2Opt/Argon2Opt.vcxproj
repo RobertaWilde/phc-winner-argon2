@@ -212,6 +212,7 @@
     <ClInclude Include="..\..\src\blake2\blamka-round-opt.h" />
     <ClInclude Include="..\..\src\blake2\blamka-round-ref.h" />
     <ClInclude Include="..\..\src\core.h" />
+    <ClInclude Include="..\..\src\memory_budget.h" />
     <ClInclude Include="..\..\src\encoding.h" />
     <ClInclude Include="..\..\src\opt.h" />
     <ClInclude Include="..\..\src\thread.h" />
@@ -221,6 +222,7 @@
     <ClCompile Include="..\..\src\blake2\blake2b.c" />
     <ClCompile Include="..\..\src\core.c" />
     <ClCompile Include="..\..\src\encoding.c" />
+    <ClCompile Include="..\..\src\memory_budget.c" />
     <ClCompile Include="..\..\src\opt.c" />
     <ClCompile Include="..\..\src\run.c" />
     <ClCompile Include="..\..\src\thread.c" />
